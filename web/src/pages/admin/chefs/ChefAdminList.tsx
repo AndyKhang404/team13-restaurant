@@ -1,81 +1,238 @@
-import { useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
+import { useAuth } from '../../../auth/AuthProvider';
+import { canDeleteContent, canDeleteRow, canEditRow, NOT_OWNER_TOOLTIP } from '../../../auth/roles';
 import { chefsApi } from '../../../lib/resources';
 import { useApi } from '../../../lib/useApi';
+import { useListParams } from '../../../lib/useListParams';
+import { usePagedList } from '../../../lib/usePagedList';
 import { Avatar } from '../../../components/Avatar';
 import { ErrorState, SkeletonRows } from '../../../components/StateViews';
-import { PanelPager } from '../../../components/PanelPager';
+import { PaginationFooter, PaginationToolbar } from '../../../components/Pagination';
+import type { Chef } from '../../../lib/types';
 
-const PAGE_SIZE = 10;
+const SORTS = [
+  { value: '', label: 'Mới cập nhật' },
+  { value: 'relevance', label: 'Độ phù hợp' },
+  { value: 'experience-desc', label: 'Kinh nghiệm cao → thấp' },
+  { value: 'experience-asc', label: 'Kinh nghiệm thấp → cao' },
+  { value: 'dishes-desc', label: 'Nhiều món phụ trách nhất' },
+  { value: 'name-asc', label: 'Tên A → Z' },
+  { value: 'newest', label: 'Mới tạo' },
+];
+
+const FILTER_KEYS = ['q', 'fuzzy', 'isActive', 'specialty', 'minExperience', 'hasActiveDishes', 'sort'];
+
+function splitCsv(val: string): string[] {
+  return val
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function toggleCsvItem(current: string, item: string): string {
+  const list = splitCsv(current);
+  const next = list.includes(item) ? list.filter((x) => x !== item) : [...list, item];
+  return next.join(',');
+}
 
 export default function ChefAdminList() {
-  const { data, loading, error, reload } = useApi(() => chefsApi.list(), []);
-  const [q, setQ] = useState('');
-  const [appliedQ, setAppliedQ] = useState('');
-  const [page, setPage] = useState(1);
+  const { user: currentUser } = useAuth();
+  const {
+    q,
+    sort,
+    page,
+    pageSize,
+    mode,
+    getFilter,
+    setFilter,
+    setPage,
+    setPageSize,
+    setMode,
+    clearFilters,
+  } = useListParams('pages');
 
-  function onSubmit(e: FormEvent) {
-    e.preventDefault();
-    setAppliedQ(q);
-    setPage(1);
+  const fuzzy = getFilter('fuzzy');
+  const isActive = getFilter('isActive');
+  const specialty = getFilter('specialty');
+  const minExperience = getFilter('minExperience');
+  const hasActiveDishes = getFilter('hasActiveDishes');
+
+  const [input, setInput] = useState(q);
+
+  useEffect(() => {
+    setInput(q);
+  }, [q]);
+
+  const { data: filterOpts } = useApi(() => chefsApi.filterOptions(), []);
+
+  const filtersKey = [q, fuzzy, isActive, specialty, minExperience, hasActiveDishes, sort, pageSize].join(
+    '|',
+  );
+
+  const list = usePagedList<Chef>({
+    loadPage: (targetPage) =>
+      chefsApi.listPaged({
+        q: q || undefined,
+        fuzzy: fuzzy || undefined,
+        isActive: isActive || undefined,
+        specialty: specialty || undefined,
+        minExperience: minExperience || undefined,
+        hasActiveDishes: hasActiveDishes || undefined,
+        sort: sort || undefined,
+        page: targetPage,
+        pageSize,
+      }),
+    page,
+    mode,
+    filtersKey,
+    onPageChange: setPage,
+  });
+
+  function onSubmit(event: FormEvent) {
+    event.preventDefault();
+    setFilter('q', input.trim());
   }
 
-  const filtered = useMemo(() => {
-    const term = appliedQ.trim().toLowerCase();
-    if (!term) return data ?? [];
-    return (data ?? []).filter(
-      (c) =>
-        c.name.toLowerCase().includes(term) ||
-        (c.specialty ?? '').toLowerCase().includes(term),
-    );
-  }, [data, appliedQ]);
+  function reset() {
+    setInput('');
+    clearFilters(FILTER_KEYS);
+  }
 
-  const totalPages = Math.max(1, Math.ceil(filtered.length / PAGE_SIZE));
-  const current = Math.min(page, totalPages);
-  const rows = filtered.slice((current - 1) * PAGE_SIZE, current * PAGE_SIZE);
+  const specialties = filterOpts?.specialties ?? [];
+  const selectedSpecialties = splitCsv(specialty);
+  const activeFilterCount = [isActive, specialty, minExperience, hasActiveDishes].filter(
+    Boolean,
+  ).length;
+  const rows = list.items;
+  const total = list.pagination?.total ?? 0;
 
   return (
     <section className="panel">
       <div className="panel-head">
         <h2>Danh sách đầu bếp</h2>
-        <span className="count">{filtered.length} bản ghi</span>
+        <span className="count">{total} bản ghi</span>
         <div className="panel-tools">
           <form className="search" onSubmit={onSubmit}>
             <input
               type="search"
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-              placeholder="Tìm theo tên hoặc chuyên môn"
+              value={input}
+              onChange={(event) => setInput(event.target.value)}
+              placeholder="Tìm tên, chuyên môn, tiểu sử…"
             />
             <button type="submit">Tìm</button>
           </form>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              setPage(1);
-            }}
-            style={{ display: 'flex', gap: 10, alignItems: 'center' }}
+          <select
+            className="tools-select"
+            value={sort}
+            onChange={(event) => setFilter('sort', event.target.value)}
+            aria-label="Sắp xếp"
           >
-            {appliedQ ? (
-              <a
-                className="link-quiet"
-                href="#"
-                onClick={(e) => {
-                  e.preventDefault();
-                  setQ('');
-                  setAppliedQ('');
-                  setPage(1);
-                }}
-              >
-                Xóa lọc
-              </a>
-            ) : null}
-          </form>
+            {SORTS.map((item) => (
+              <option key={item.value} value={item.value}>
+                {item.label}
+              </option>
+            ))}
+          </select>
           <Link className="btn btn-primary" to="/admin/chefs/new">
             Thêm đầu bếp
           </Link>
         </div>
       </div>
+
+      <details className="filter-details" open={activeFilterCount > 0 || undefined}>
+        <summary className="filter-summary">
+          <span>Bộ lọc đầu bếp</span>
+          {activeFilterCount > 0 ? (
+            <span className="filter-count-badge">{activeFilterCount}</span>
+          ) : null}
+          {q || sort || activeFilterCount > 0 ? (
+            <button
+              type="button"
+              className="filter-clear-btn"
+              onClick={(event) => {
+                event.preventDefault();
+                reset();
+              }}
+            >
+              Xóa lọc
+            </button>
+          ) : null}
+        </summary>
+        <div className="filter-panel-body">
+          <div className="filter-grid">
+            <div className="filter-group">
+              <span className="filter-group-label">Trạng thái làm việc</span>
+              <select
+                className="filter-select"
+                value={isActive}
+                onChange={(event) => setFilter('isActive', event.target.value)}
+              >
+                <option value="">Tất cả</option>
+                <option value="true">Đang làm việc</option>
+                <option value="false">Đang nghỉ</option>
+              </select>
+            </div>
+
+            <div className="filter-group">
+              <span className="filter-group-label">Kinh nghiệm tối thiểu (năm)</span>
+              <input
+                type="number"
+                min={0}
+                max={100}
+                className="filter-input"
+                placeholder="VD: 5"
+                value={minExperience}
+                onChange={(event) => setFilter('minExperience', event.target.value)}
+              />
+            </div>
+
+            <div className="filter-group">
+              <span className="filter-group-label">Có món đang bán trên thực đơn</span>
+              <select
+                className="filter-select"
+                value={hasActiveDishes}
+                onChange={(event) => setFilter('hasActiveDishes', event.target.value)}
+              >
+                <option value="">Tất cả</option>
+                <option value="true">Có món đang bán</option>
+                <option value="false">Chưa có món đang bán</option>
+              </select>
+            </div>
+
+            {specialties.length > 0 ? (
+              <div className="filter-group full-span">
+                <span className="filter-group-label">Chuyên môn (chọn nhiều)</span>
+                <div className="filter-chips">
+                  {specialties.map((item) => {
+                    const active = selectedSpecialties.includes(item);
+                    return (
+                      <button
+                        key={item}
+                        type="button"
+                        className={`filter-chip${active ? ' active' : ''}`}
+                        onClick={() => setFilter('specialty', toggleCsvItem(specialty, item))}
+                      >
+                        {item}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            ) : null}
+          </div>
+        </div>
+      </details>
+
+      <PaginationToolbar
+        mode={mode}
+        onMode={setMode}
+        page={page}
+        pageSize={pageSize}
+        onPageSize={setPageSize}
+        pagination={list.pagination}
+        unit="bản ghi"
+      />
 
       <div className="table-wrap">
         <table>
@@ -91,17 +248,22 @@ export default function ChefAdminList() {
             </tr>
           </thead>
           <tbody className="fade-late">
-            {error ? (
+            {list.error && rows.length === 0 ? (
               <tr>
                 <td colSpan={7}>
-                  <ErrorState error={error} onRetry={reload} />
+                  <ErrorState error={list.error} onRetry={list.reload} />
                 </td>
               </tr>
             ) : (
               rows.map((chef) => (
                 <tr key={chef.id}>
                   <td>
-                    <Avatar url={chef.avatarUrl} name={chef.name} size={50} cls="thumb thumb-round" />
+                    <Avatar
+                      url={chef.avatarUrl}
+                      name={chef.name}
+                      size={50}
+                      cls="thumb thumb-round"
+                    />
                   </td>
                   <td>
                     <div className="cell-item">
@@ -125,12 +287,39 @@ export default function ChefAdminList() {
                   </td>
                   <td>
                     <div className="row-actions">
-                      <Link className="btn btn-sm btn-quiet" to={`/admin/chefs/${chef.id}/edit`}>
-                        Sửa
-                      </Link>
-                      <Link className="btn btn-sm btn-danger" to={`/admin/chefs/${chef.id}/delete`}>
-                        Xóa
-                      </Link>
+                      {canEditRow(chef, currentUser) ? (
+                        <Link className="btn btn-sm btn-quiet" to={`/admin/chefs/${chef.id}/edit`}>
+                          Sửa
+                        </Link>
+                      ) : (
+                        <button
+                          type="button"
+                          className="btn btn-sm btn-quiet"
+                          disabled
+                          title={NOT_OWNER_TOOLTIP}
+                        >
+                          Sửa
+                        </button>
+                      )}
+                      {canDeleteContent(currentUser) ? (
+                        canDeleteRow(chef, currentUser) ? (
+                          <Link
+                            className="btn btn-sm btn-danger"
+                            to={`/admin/chefs/${chef.id}/delete`}
+                          >
+                            Xóa
+                          </Link>
+                        ) : (
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-danger"
+                            disabled
+                            title={NOT_OWNER_TOOLTIP}
+                          >
+                            Xóa
+                          </button>
+                        )
+                      ) : null}
                     </div>
                   </td>
                 </tr>
@@ -139,17 +328,31 @@ export default function ChefAdminList() {
           </tbody>
         </table>
 
-        {!loading && !error && filtered.length === 0 ? (
+        {!list.loading && !list.error && total === 0 ? (
           <div className="empty">
             <b>Không có đầu bếp nào</b>
             Thử đổi từ khóa bộ lọc, hoặc thêm đầu bếp mới.
           </div>
         ) : null}
 
-        {loading ? <SkeletonRows rows={3} /> : null}
+        {(list.loading || list.loadingMore) && rows.length === 0 ? <SkeletonRows rows={3} /> : null}
       </div>
 
-      <PanelPager page={current} totalPages={totalPages} total={filtered.length} onPage={setPage} />
+      <div className="panel-foot">
+        <PaginationFooter
+          mode={mode}
+          page={page}
+          pagination={list.pagination}
+          loading={list.loading}
+          loadingMore={list.loadingMore}
+          error={list.error}
+          moreError={list.moreError}
+          hasNext={list.hasNext}
+          onPage={setPage}
+          onLoadMore={list.loadNext}
+          unit="bản ghi"
+        />
+      </div>
     </section>
   );
 }

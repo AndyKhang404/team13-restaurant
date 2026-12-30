@@ -1,15 +1,35 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import type { Prisma } from '../../generated/prisma/client.js';
 import { prisma } from '../../lib/prisma.js';
 import { badRequest, conflict, notFound, sendOk } from '../../lib/http.js';
 import { buildPagination, skipFor } from '../../lib/pagination.js';
-import { listParams, isNotFound, isUniqueViolation, paramId } from '../../lib/admin.js';
+import { bumpVisibleRecordCount, getVisibleRecordCount } from '../../lib/record-counters.js';
+import { isNotFound, isUniqueViolation, paramId } from '../../lib/admin.js';
+import {
+  parseIngredientListQuery,
+  buildIngredientWhere,
+  buildIngredientOrderBy,
+  searchIngredientsFts,
+  orderIdsByFtsRank,
+  sortEntitiesByIds,
+} from '../../lib/search.js';
 import { requiredText, decimal, checkbox, toFieldErrors } from '../../lib/validation.js';
 import { fileFor, validateImage, saveWithImage, type UploadedFile } from '../../lib/storage.js';
-import { requirePermission } from '../../auth/middleware.js';
+import { requireOwnership, requirePermission } from '../../auth/middleware.js';
+import { withRowPermissions } from '../../auth/policy.js';
 
 const router = Router();
+
+const loadIngredientOwner = (req: import('express').Request) =>
+  prisma.ingredient.findUnique({
+    where: { id: paramId(req.params.id) },
+    select: { createdBy: true, deletedAt: true },
+  });
+
+const loadActiveIngredientOwner = async (req: import('express').Request) => {
+  const row = await loadIngredientOwner(req);
+  return row && row.deletedAt === null ? row : null;
+};
 
 export const IngredientSchema = z.object({
   name: requiredText('Tên nguyên liệu', 120),
@@ -33,35 +53,91 @@ async function findNameClash(name: string, excludeId?: string) {
 }
 
 router.get('/', requirePermission('ingredient:create'), async (req, res) => {
-  const { page, q, filters } = listParams(req);
-  const where: Prisma.IngredientWhereInput = {
-    deletedAt: null,
-    ...(q ? { name: { contains: q, mode: 'insensitive' } } : {}),
-  };
+  const parsed = parseIngredientListQuery(req.query as Record<string, unknown>);
+  const ftsHits = parsed.q
+    ? await searchIngredientsFts(parsed.q, { fuzzy: parsed.fuzzy })
+    : undefined;
+  const ftsIds = ftsHits ? ftsHits.map((h) => h.id) : undefined;
 
-  const [total, ingredients] = await Promise.all([
-    prisma.ingredient.count({ where }),
-    prisma.ingredient.findMany({
-      where,
-      orderBy: [{ name: 'asc' }],
-      skip: skipFor(page),
-      take: 10,
-    }),
-  ]);
+  const where = buildIngredientWhere(parsed, { ftsIds });
+  const orderBy = buildIngredientOrderBy(parsed.effectiveSort);
+
+  const distinctUnitsPromise = prisma.ingredient.findMany({
+    where: { deletedAt: null },
+    select: { unit: true },
+    distinct: ['unit'],
+    orderBy: { unit: 'asc' },
+  });
+
+  const countFromCounter = !Object.entries(parsed.filters).some(
+    ([key, value]) =>
+      key !== 'sort' && key !== 'pageSize' && key !== 'fuzzy' && Boolean(value),
+  );
+  const offset = skipFor(parsed.page, parsed.pageSize);
+
+  let total: number;
+  let ingredients: Awaited<ReturnType<typeof prisma.ingredient.findMany>>;
+
+  if (parsed.effectiveSort === 'relevance' && ftsHits) {
+    const matchingRows = await prisma.ingredient.findMany({ where, select: { id: true } });
+    const orderedIds = orderIdsByFtsRank(
+      matchingRows.map((r) => r.id),
+      ftsHits,
+    );
+    total = orderedIds.length;
+    const pageIds = orderedIds.slice(offset, offset + parsed.pageSize);
+    const rawIngredients = pageIds.length
+      ? await prisma.ingredient.findMany({ where: { id: { in: pageIds } } })
+      : [];
+    ingredients = sortEntitiesByIds(rawIngredients, pageIds);
+  } else {
+    [total, ingredients] = await Promise.all([
+      countFromCounter ? getVisibleRecordCount('ingredient') : prisma.ingredient.count({ where }),
+      prisma.ingredient.findMany({
+        where,
+        orderBy,
+        skip: offset,
+        take: parsed.pageSize,
+      }),
+    ]);
+  }
+
+  const distinctUnits = await distinctUnitsPromise;
+  const units = distinctUnits.map((r) => r.unit?.trim()).filter((u): u is string => Boolean(u));
 
   return sendOk(res, {
-    ingredients,
-    pagination: buildPagination(page, total, filters),
-    q,
+    ingredients: ingredients.map((i) => withRowPermissions('ingredient', i, req.user)),
+    units,
+    pagination: buildPagination(parsed.page, total, parsed.filters, parsed.pageSize),
+    q: parsed.q,
+    sort: parsed.sort,
   });
 });
 
-router.get('/:id', requirePermission('ingredient:update'), async (req, res) => {
-  const id = paramId(req.params.id);
-  const ingredient = await prisma.ingredient.findUnique({ where: { id } });
-  if (!ingredient) throw notFound('Nguyên liệu');
-  return sendOk(res, { ingredient });
+router.get('/filter-options', requirePermission('ingredient:create'), async (_req, res) => {
+  const rows = await prisma.ingredient.findMany({
+    where: { deletedAt: null },
+    select: { unit: true },
+    distinct: ['unit'],
+    orderBy: { unit: 'asc' },
+  });
+  const units = rows
+    .map((row) => row.unit?.trim())
+    .filter((value): value is string => Boolean(value));
+  return sendOk(res, { units });
 });
+
+router.get(
+  '/:id',
+  requirePermission('ingredient:update'),
+  requireOwnership('ingredient:update', loadIngredientOwner),
+  async (req, res) => {
+    const id = paramId(req.params.id);
+    const ingredient = await prisma.ingredient.findUnique({ where: { id } });
+    if (!ingredient) throw notFound('Nguyên liệu');
+    return sendOk(res, { ingredient: withRowPermissions('ingredient', ingredient, req.user) });
+  },
+);
 
 router.post('/', requirePermission('ingredient:create'), async (req, res) => {
   const file = fileFor(req.files, 'image') as UploadedFile | undefined;
@@ -91,6 +167,7 @@ router.post('/', requirePermission('ingredient:create'), async (req, res) => {
         stockQuantity: data.stockQuantity,
         pricePerUnit: data.pricePerUnit,
         isAvailable: data.isAvailable,
+        createdBy: req.user!.id,
         ...(imageUrl !== undefined ? { imageUrl } : {}),
       };
       createdIngredient = clash
@@ -102,8 +179,14 @@ router.post('/', requirePermission('ingredient:create'), async (req, res) => {
             data: { ...fields, imageUrl: imageUrl ?? null },
           });
     });
+    bumpVisibleRecordCount('ingredient', 1);
 
-    return sendOk(res, { ingredient: createdIngredient, message: `Đã tạo nguyên liệu "${data.name}".` });
+    return sendOk(res, {
+      ingredient: createdIngredient
+        ? withRowPermissions('ingredient', createdIngredient, req.user)
+        : null,
+      message: `Đã tạo nguyên liệu "${data.name}".`,
+    });
   } catch (e) {
     if (isUniqueViolation(e, 'name')) {
       throw conflict(DUPLICATE_NAME_ERROR, { name: DUPLICATE_NAME_ERROR });
@@ -112,7 +195,10 @@ router.post('/', requirePermission('ingredient:create'), async (req, res) => {
   }
 });
 
-async function handleUpdateIngredient(req: import('express').Request, res: import('express').Response) {
+async function handleUpdateIngredient(
+  req: import('express').Request,
+  res: import('express').Response,
+) {
   const id = paramId(req.params.id);
   const ingredient = await prisma.ingredient.findUnique({ where: { id } });
   if (!ingredient) throw notFound('Nguyên liệu');
@@ -156,7 +242,12 @@ async function handleUpdateIngredient(req: import('express').Request, res: impor
       },
     );
 
-    return sendOk(res, { ingredient: updatedIngredient, message: `Đã cập nhật nguyên liệu "${data.name}".` });
+    return sendOk(res, {
+      ingredient: updatedIngredient
+        ? withRowPermissions('ingredient', updatedIngredient, req.user)
+        : null,
+      message: `Đã cập nhật nguyên liệu "${data.name}".`,
+    });
   } catch (e) {
     if (isUniqueViolation(e, 'name')) {
       throw conflict(DUPLICATE_NAME_ERROR, { name: DUPLICATE_NAME_ERROR });
@@ -165,39 +256,65 @@ async function handleUpdateIngredient(req: import('express').Request, res: impor
   }
 }
 
-router.patch('/:id', requirePermission('ingredient:update'), handleUpdateIngredient);
-router.put('/:id', requirePermission('ingredient:update'), handleUpdateIngredient);
+router.patch(
+  '/:id',
+  requirePermission('ingredient:update'),
+  requireOwnership('ingredient:update', loadIngredientOwner),
+  handleUpdateIngredient,
+);
+router.put(
+  '/:id',
+  requirePermission('ingredient:update'),
+  requireOwnership('ingredient:update', loadIngredientOwner),
+  handleUpdateIngredient,
+);
 
-router.delete('/:id', requirePermission('ingredient:delete'), async (req, res) => {
-  const id = paramId(req.params.id);
-  try {
-    const existing = await prisma.ingredient.findUnique({ where: { id } });
-    if (!existing || existing.deletedAt !== null) throw notFound('Nguyên liệu');
-    await prisma.ingredient.update({
-      where: { id },
-      data: { deletedAt: new Date() },
-    });
-    return sendOk(res, null);
-  } catch (e) {
-    if (isNotFound(e)) throw notFound('Nguyên liệu');
-    throw e;
-  }
-});
+router.delete(
+  '/:id',
+  requirePermission('ingredient:delete'),
+  requireOwnership('ingredient:delete', loadActiveIngredientOwner),
+  async (req, res) => {
+    const id = paramId(req.params.id);
+    try {
+      const existing = await prisma.ingredient.findUnique({ where: { id } });
+      if (!existing || existing.deletedAt !== null) throw notFound('Nguyên liệu');
+      await prisma.ingredient.update({
+        where: { id },
+        data: { deletedAt: new Date() },
+      });
+      bumpVisibleRecordCount('ingredient', -1);
+      return sendOk(res, null);
+    } catch (e) {
+      if (isNotFound(e)) throw notFound('Nguyên liệu');
+      throw e;
+    }
+  },
+);
 
-router.post('/:id/restore', requirePermission('ingredient:update'), async (req, res) => {
-  const id = paramId(req.params.id);
-  try {
-    const existing = await prisma.ingredient.findUnique({ where: { id } });
-    if (!existing) throw notFound('Nguyên liệu');
-    const ingredient = await prisma.ingredient.update({
-      where: { id },
-      data: { deletedAt: null },
-    });
-    return sendOk(res, { ingredient, message: `Đã khôi phục nguyên liệu "${ingredient.name}".` });
-  } catch (e) {
-    if (isNotFound(e)) throw notFound('Nguyên liệu');
-    throw e;
-  }
-});
+router.post(
+  '/:id/restore',
+  requirePermission('ingredient:update'),
+  requireOwnership('ingredient:update', loadIngredientOwner),
+  async (req, res) => {
+    const id = paramId(req.params.id);
+    try {
+      const existing = await prisma.ingredient.findUnique({ where: { id } });
+      if (!existing) throw notFound('Nguyên liệu');
+      const wasDeleted = existing.deletedAt !== null;
+      const ingredient = await prisma.ingredient.update({
+        where: { id },
+        data: { deletedAt: null },
+      });
+      if (wasDeleted) bumpVisibleRecordCount('ingredient', 1);
+      return sendOk(res, {
+        ingredient: withRowPermissions('ingredient', ingredient, req.user),
+        message: `Đã khôi phục nguyên liệu "${ingredient.name}".`,
+      });
+    } catch (e) {
+      if (isNotFound(e)) throw notFound('Nguyên liệu');
+      throw e;
+    }
+  },
+);
 
 export default router;

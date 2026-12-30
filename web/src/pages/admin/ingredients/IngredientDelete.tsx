@@ -2,9 +2,10 @@ import { useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ingredientsApi } from '../../../lib/resources';
 import { useApi } from '../../../lib/useApi';
-import { ApiError } from '../../../lib/api';
-import { ErrorState, Loading, NotFoundState } from '../../../components/StateViews';
+import { ApiError, HttpError } from '../../../lib/api';
+import { ErrorState, ForbiddenState, Loading, NotFoundState } from '../../../components/StateViews';
 import { FormError } from '../../../components/FieldError';
+import { ADMIN_ONLY_DELETE_TOOLTIP } from '../../../auth/roles';
 import { formatVnd } from '../../../lib/format';
 
 export default function IngredientDelete() {
@@ -21,6 +22,15 @@ export default function IngredientDelete() {
         <NotFoundState title="Không tìm thấy nguyên liệu" message="Nguyên liệu này không tồn tại." />
       );
     }
+    if ((error instanceof ApiError || error instanceof HttpError) && error.status === 403) {
+      return (
+        <ForbiddenState message={error.message}>
+          <Link className="btn btn-solid" to="/admin/ingredients">
+            Về kho nguyên liệu
+          </Link>
+        </ForbiddenState>
+      );
+    }
     return <ErrorState error={error} onRetry={reload} />;
   }
   if (!ing)
@@ -28,9 +38,10 @@ export default function IngredientDelete() {
       <NotFoundState title="Không tìm thấy nguyên liệu" message="Nguyên liệu này không tồn tại." />
     );
   const targetId = ing.id;
+  const canDelete = ing.permissions ? ing.permissions.canDelete : true;
 
   async function onDelete() {
-    if (busy) return;
+    if (busy || !canDelete) return;
     setBusy(true);
     setDelError(null);
     try {
@@ -54,7 +65,7 @@ export default function IngredientDelete() {
       </div>
 
       <div className="delx-body">
-        <FormError message={delError} />
+        <FormError message={delError ?? (!canDelete ? ADMIN_ONLY_DELETE_TOOLTIP : null)} />
 
         <div className="delx-warn" role="alert">
           <span className="mark" aria-hidden="true">
@@ -108,7 +119,8 @@ export default function IngredientDelete() {
           className="btn btn-danger"
           type="button"
           onClick={() => void onDelete()}
-          disabled={busy}
+          disabled={busy || !canDelete}
+          title={!canDelete ? ADMIN_ONLY_DELETE_TOOLTIP : undefined}
           aria-busy={busy}
         >
           {busy ? 'Đang xóa…' : 'Xác nhận xóa'}

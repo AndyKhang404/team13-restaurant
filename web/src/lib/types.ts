@@ -1,12 +1,40 @@
-export type UserRole = 'ADMIN' | 'STAFF' | 'CUSTOMER';
+export type UserRole = 'ADMIN' | 'STAFF' | 'VIEWER';
+export type ProfileStatus = 'PENDING' | 'ACTIVE' | 'SUSPENDED';
+
+export interface RowPermissions {
+  canUpdate: boolean;
+  canDelete: boolean;
+  canRestore: boolean;
+}
+
+export type PagingMode = 'infinite' | 'loadMore' | 'pages';
+
+export interface Pagination {
+  page: number;
+  pageSize: number;
+  total: number;
+  totalPages: number;
+  hasPrev: boolean;
+  hasNext: boolean;
+  prevPage: number;
+  nextPage: number;
+}
+
+export interface Paged<T> {
+  items: T[];
+  pagination: Pagination;
+}
 
 export interface AuthUser {
   id: string;
   email: string;
   displayName: string | null;
   role: UserRole;
+  status?: ProfileStatus;
   createdAt: string;
   updatedAt: string;
+  /** True when the account has a verified Supabase MFA factor. */
+  mfaEnabled: boolean;
 }
 
 export interface UserItem {
@@ -14,6 +42,7 @@ export interface UserItem {
   email: string;
   displayName: string | null;
   role: UserRole;
+  status?: ProfileStatus;
   createdAt: string;
   updatedAt: string;
 }
@@ -44,6 +73,8 @@ export interface Dish {
   isFeatured: boolean;
   prepTimeMinutes: number | null;
   chefId: string | null;
+  createdBy?: string | null;
+  permissions?: RowPermissions;
   createdAt: string;
   updatedAt: string;
   chef: DishChef | null;
@@ -59,6 +90,8 @@ export interface Chef {
   experienceYears: number;
   phone: string | null;
   isActive: boolean;
+  createdBy?: string | null;
+  permissions?: RowPermissions;
   createdAt: string;
   updatedAt: string;
 }
@@ -71,6 +104,8 @@ export interface Ingredient {
   pricePerUnit: number;
   imageUrl: string | null;
   isAvailable: boolean;
+  createdBy?: string | null;
+  permissions?: RowPermissions;
   createdAt: string;
   updatedAt: string;
 }
@@ -126,4 +161,65 @@ export const CATEGORY_LABELS: Record<string, string> = {
 
 export function categoryLabel(key: string): string {
   return CATEGORY_LABELS[key] ?? key;
+}
+
+export interface DishFilterOptions {
+  chefs: Array<{ id: string; name: string; specialty: string | null }>;
+  ingredients: Array<{ id: string; name: string; unit: string }>;
+  categories: Array<{ key: string; label: string }>;
+  priceRange: { min: number; max: number };
+}
+
+export interface DishQueryParams {
+  q?: string;
+  fuzzy?: string;
+  category?: string;
+  page?: number;
+  pageSize?: number;
+  minPrice?: string;
+  maxPrice?: string;
+  chefId?: string;
+  withIngredients?: string;
+  withoutIngredients?: string;
+  available?: string;
+  featured?: string;
+  maxPrepTime?: string;
+  unassignedChef?: string;
+  deleted?: string;
+  sort?: string;
+}
+
+export interface ChefQueryParams {
+  q?: string;
+  fuzzy?: string;
+  page?: number;
+  pageSize?: number;
+  isActive?: string;
+  specialty?: string;
+  minExperience?: string;
+  hasActiveDishes?: string;
+  sort?: string;
+}
+
+export interface IngredientQueryParams {
+  q?: string;
+  fuzzy?: string;
+  page?: number;
+  pageSize?: number;
+  stock?: string;
+  isAvailable?: string;
+  unit?: string;
+  usage?: string;
+  sort?: string;
+}
+
+export interface UserQueryParams {
+  q?: string;
+  fuzzy?: string;
+  page?: number;
+  pageSize?: number;
+  role?: string;
+  status?: string;
+  createdFrom?: string;
+  createdTo?: string;
 }

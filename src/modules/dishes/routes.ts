@@ -3,9 +3,18 @@ import { z } from 'zod';
 import { DishCategory } from '../../generated/prisma/enums.js';
 import type { Prisma } from '../../generated/prisma/client.js';
 import { prisma } from '../../lib/prisma.js';
-import { badRequest, conflict, notFound, sendOk } from '../../lib/http.js';
+import { badRequest, conflict, notFound, sendError, sendOk } from '../../lib/http.js';
 import { buildPagination, skipFor } from '../../lib/pagination.js';
-import { listParams, isNotFound, isUniqueViolation, paramId } from '../../lib/admin.js';
+import { bumpVisibleRecordCount, getVisibleRecordCount } from '../../lib/record-counters.js';
+import { isNotFound, isUniqueViolation, paramId } from '../../lib/admin.js';
+import {
+  parseDishListQuery,
+  buildDishWhere,
+  buildDishOrderBy,
+  searchDishesFts,
+  orderIdsByFtsRank,
+  sortEntitiesByIds,
+} from '../../lib/search.js';
 import { slugify, nextFreeSlug } from '../../lib/slug.js';
 import {
   requiredText,
@@ -20,10 +29,27 @@ import {
 } from '../../lib/validation.js';
 import { fileFor, validateImage, saveWithImage, type UploadedFile } from '../../lib/storage.js';
 import { CATEGORY_LABELS } from '../../lib/format.js';
-import { can } from '../../auth/permissions.js';
-import { requirePermission } from '../../auth/middleware.js';
+import { requireOwnership, requirePermission } from '../../auth/middleware.js';
+import {
+  authorize,
+  canMutate,
+  checkDishAdminFields,
+  stripCreatedBy,
+  withRowPermissions,
+} from '../../auth/policy.js';
 
 const router = Router();
+
+const loadDishOwner = (req: import('express').Request) =>
+  prisma.dish.findUnique({
+    where: { id: paramId(req.params.id) },
+    select: { createdBy: true, deletedAt: true },
+  });
+
+const loadActiveDishOwner = async (req: import('express').Request) => {
+  const row = await loadDishOwner(req);
+  return row && row.deletedAt === null ? row : null;
+};
 
 const CATEGORIES = Object.values(DishCategory);
 
@@ -52,7 +78,9 @@ const DishSchema = z.object({
  * - JSON string: `body.ingredients = '[{...}]'`
  * - Multi-field form: `ingredient_id[]`, `quantity[]`, `unit[]`
  */
-function parseIngredientRows(body: Record<string, unknown>): Array<{ ingredientId: string; quantity: number; unit: string }> {
+function parseIngredientRows(
+  body: Record<string, unknown>,
+): Array<{ ingredientId: string; quantity: number; unit: string }> {
   if (Array.isArray(body['ingredients'])) {
     return (body['ingredients'] as Array<Record<string, unknown>>)
       .map((item) => ({
@@ -123,8 +151,7 @@ export function validateIngredientRows(
     const parsed = DishIngredientItemSchema.safeParse(row);
     if (!parsed.success) {
       const first = parsed.error.issues[0];
-      errors['ingredients'] =
-        `Dòng nguyên liệu #${line}: ${first?.message ?? 'không hợp lệ'}`;
+      errors['ingredients'] = `Dòng nguyên liệu #${line}: ${first?.message ?? 'không hợp lệ'}`;
       return;
     }
     if (seen.has(parsed.data.ingredientId)) {
@@ -139,7 +166,11 @@ export function validateIngredientRows(
 }
 
 /** Preload options for dropdowns in dish form (chefs & ingredients). */
-async function loadFormDependencies(currentDishId?: string) {
+async function loadFormDependencies(
+  currentDishId?: string,
+  options: { includeCurrentDish?: boolean } = {},
+) {
+  const includeCurrentDish = options.includeCurrentDish ?? true;
   const linkedDish = currentDishId ? { some: { id: currentDishId } } : undefined;
   const linkedDishIngredient = currentDishId ? { some: { dishId: currentDishId } } : undefined;
   const [chefs, ingredients, currentDish] = await Promise.all([
@@ -147,18 +178,38 @@ async function loadFormDependencies(currentDishId?: string) {
       where: currentDishId
         ? { OR: [{ deletedAt: null }, { dishes: linkedDish }] }
         : { deletedAt: null },
+      select: {
+        id: true,
+        name: true,
+        specialty: true,
+        isActive: true,
+        deletedAt: true,
+      },
       orderBy: { name: 'asc' },
     }),
     prisma.ingredient.findMany({
       where: currentDishId
         ? { OR: [{ deletedAt: null }, { dishes: linkedDishIngredient }] }
         : { deletedAt: null },
+      select: {
+        id: true,
+        name: true,
+        unit: true,
+        isAvailable: true,
+        deletedAt: true,
+      },
       orderBy: { name: 'asc' },
     }),
-    currentDishId
+    currentDishId && includeCurrentDish
       ? prisma.dish.findUnique({
           where: { id: currentDishId },
-          include: { ingredients: { include: { ingredient: true } } },
+          include: {
+            chef: true,
+            ingredients: {
+              include: { ingredient: { select: { id: true, name: true, unit: true } } },
+              orderBy: { ingredient: { name: 'asc' } },
+            },
+          },
         })
       : null,
   ]);
@@ -177,79 +228,136 @@ async function loadFormDependencies(currentDishId?: string) {
   };
 }
 
-const visibleDish: Prisma.DishWhereInput = { deletedAt: null };
-
-const SORTS: Record<string, Prisma.DishOrderByWithRelationInput[]> = {
-  '': [{ name: 'asc' }],
-  'name-asc': [{ name: 'asc' }],
-  'name-desc': [{ name: 'desc' }],
-  'price-asc': [{ price: 'asc' }],
-  'price-desc': [{ price: 'desc' }],
-  newest: [{ updatedAt: 'desc' }],
-};
-
 router.get('/form-deps', requirePermission('dish:create'), async (req, res) => {
-  const dishId = typeof req.query.dishId === 'string' ? req.query.dishId : undefined;
+  const rawDishId = typeof req.query.dishId === 'string' ? req.query.dishId.trim() : '';
+  const dishId = rawDishId ? paramId(rawDishId) : undefined;
+  if (dishId) {
+    const updateDenial = authorize(req.user, 'dish:update');
+    if (updateDenial) {
+      return sendError(res, 403, updateDenial.code, updateDenial.message);
+    }
+    const ownerRow = await prisma.dish.findUnique({
+      where: { id: dishId },
+      select: { createdBy: true, deletedAt: true },
+    });
+    if (!ownerRow) throw notFound('Món ăn');
+    const ownerDenial = authorize(req.user, 'dish:update', ownerRow);
+    if (ownerDenial) {
+      return sendError(res, 403, ownerDenial.code, ownerDenial.message);
+    }
+  }
   const deps = await loadFormDependencies(dishId);
+  if (dishId && !deps.currentDish) throw notFound('Món ăn');
   return sendOk(res, deps);
 });
 
-router.get('/', async (req, res) => {
-  const { page, q, filters } = listParams(req);
-  const rawCat = typeof req.query.category === 'string' ? req.query.category : '';
-  const category = CATEGORIES.includes(rawCat as DishCategory) ? (rawCat as DishCategory) : undefined;
-  if (category) filters['category'] = category;
-
-  const sortRaw = typeof req.query.sort === 'string' ? req.query.sort : '';
-  const sort = sortRaw in SORTS ? sortRaw : '';
-
-  const hasStaffPerm = can(req.user, 'dish:create');
-  const showDeleted = req.query.deleted === '1' && hasStaffPerm;
-
-  const where: Prisma.DishWhereInput = {
-    ...(showDeleted ? {} : visibleDish),
-    ...(category ? { category } : {}),
-    ...(q ? { name: { contains: q, mode: 'insensitive' } } : {}),
-  };
-
-  const orderBy = SORTS[sort] ?? [{ updatedAt: 'desc' }];
-  const total = await prisma.dish.count({ where });
-
-  const isPageSpecified = req.query.page !== undefined;
-  const isAll = req.query.all === '1' || req.query.all === 'true';
-
-  let dishes: Awaited<ReturnType<typeof prisma.dish.findMany>>;
-  let paginationInfo;
-
-  if (isPageSpecified && !isAll) {
-    dishes = await prisma.dish.findMany({
-      where,
-      include: { chef: true },
-      orderBy,
-      skip: skipFor(page),
-      take: 10,
-    });
-    paginationInfo = buildPagination(page, total, filters);
-  } else {
-    dishes = await prisma.dish.findMany({
-      where,
-      include: { chef: true },
-      orderBy,
-    });
-    paginationInfo = {
-      page: 1,
-      totalPages: 1,
-      total,
-      hasPrev: false,
-      hasNext: false,
-      filters,
-    };
-  }
+router.get('/filter-options', async (_req, res) => {
+  const [chefs, ingredients, priceAgg] = await Promise.all([
+    prisma.chef.findMany({
+      where: { deletedAt: null, isActive: true },
+      select: { id: true, name: true, specialty: true },
+      orderBy: { name: 'asc' },
+    }),
+    prisma.ingredient.findMany({
+      where: { deletedAt: null },
+      select: { id: true, name: true, unit: true },
+      orderBy: { name: 'asc' },
+    }),
+    prisma.dish.aggregate({
+      where: { deletedAt: null },
+      _min: { price: true },
+      _max: { price: true },
+    }),
+  ]);
 
   return sendOk(res, {
-    dishes,
+    chefs,
+    ingredients,
+    categories: CATEGORIES.map((cat) => ({ key: cat, label: CATEGORY_LABELS[cat] ?? cat })),
+    priceRange: {
+      min: Number(priceAgg._min.price ?? 0),
+      max: Number(priceAgg._max.price ?? 0),
+    },
+  });
+});
+
+function sanitizePublicDish<
+  T extends { createdBy?: unknown; chef?: { createdBy?: unknown } | null },
+>(row: T) {
+  const { chef, ...rest } = stripCreatedBy(row);
+  return {
+    ...rest,
+    ...(chef !== undefined ? { chef: chef ? stripCreatedBy(chef) : null } : {}),
+  };
+}
+
+router.get('/', async (req, res) => {
+  const parsed = parseDishListQuery(req.query as Record<string, unknown>);
+  const hasStaffPerm = canMutate(req.user, 'dish:create');
+
+  const ftsHits = parsed.q ? await searchDishesFts(parsed.q, { fuzzy: parsed.fuzzy }) : undefined;
+  const ftsIds = ftsHits ? ftsHits.map((h) => h.id) : undefined;
+
+  const where = buildDishWhere(parsed, { hasStaffPerm, ftsIds });
+  const orderBy = buildDishOrderBy(parsed.effectiveSort);
+
+  const countFromCounter = !Object.entries(parsed.filters).some(
+    ([key, value]) =>
+      key !== 'sort' && key !== 'pageSize' && key !== 'fuzzy' && Boolean(value),
+  );
+  const offset = skipFor(parsed.page, parsed.pageSize);
+
+  let dishes: Awaited<ReturnType<typeof prisma.dish.findMany>>;
+  let total: number;
+
+  if (parsed.effectiveSort === 'relevance' && ftsHits) {
+    const matchingRows = await prisma.dish.findMany({
+      where,
+      select: { id: true },
+    });
+    const orderedIds = orderIdsByFtsRank(
+      matchingRows.map((r) => r.id),
+      ftsHits,
+    );
+    total = orderedIds.length;
+    const targetIds = orderedIds.slice(offset, offset + parsed.pageSize);
+
+    const rawDishes = targetIds.length
+      ? await prisma.dish.findMany({
+          where: { id: { in: targetIds } },
+          include: { chef: true },
+        })
+      : [];
+    dishes = sortEntitiesByIds(rawDishes, targetIds);
+  } else {
+    total = countFromCounter
+      ? await getVisibleRecordCount('dish')
+      : await prisma.dish.count({ where });
+    dishes = await prisma.dish.findMany({
+      where,
+      include: { chef: true },
+      orderBy,
+      skip: offset,
+      take: parsed.pageSize,
+    });
+  }
+
+  const paginationInfo = buildPagination(parsed.page, total, parsed.filters, parsed.pageSize);
+
+  const category =
+    parsed.categories && parsed.categories.length === 1
+      ? parsed.categories[0]
+      : parsed.categories?.join(',');
+
+  const serializedDishes = hasStaffPerm
+    ? dishes.map((d) => withRowPermissions('dish', d, req.user))
+    : dishes.map(sanitizePublicDish);
+
+  return sendOk(res, {
+    dishes: serializedDishes,
     pagination: paginationInfo,
-    q,
+    q: parsed.q,
+    sort: parsed.sort,
     category,
     categories: CATEGORIES.map((c) => ({ key: c, label: CATEGORY_LABELS[c] ?? c })),
   });
@@ -276,17 +384,25 @@ router.get('/:idOrSlug', async (req, res) => {
 
   if (!dish) throw notFound('Món ăn');
 
-  const hasStaffPerm = can(req.user, 'dish:create');
+  const hasStaffPerm = canMutate(req.user, 'dish:create');
   if (dish.deletedAt !== null && !hasStaffPerm) {
     throw notFound('Món ăn');
   }
 
-  const deps = await loadFormDependencies(dish.id);
+  const deps = hasStaffPerm
+    ? await loadFormDependencies(dish.id, { includeCurrentDish: false })
+    : null;
   const chef = dish.chef && dish.chef.deletedAt === null && dish.chef.isActive ? dish.chef : null;
+  const serializedDish = hasStaffPerm
+    ? withRowPermissions('dish', dish, req.user)
+    : sanitizePublicDish(dish);
+  const topChef = dish.chef ?? chef;
+  const serializedTopChef =
+    !hasStaffPerm && topChef ? stripCreatedBy(topChef) : topChef;
 
   return sendOk(res, {
-    dish,
-    chef: dish.chef ?? chef,
+    dish: serializedDish,
+    chef: serializedTopChef,
     ingredients: dish.ingredients
       .filter((di) => di.ingredient.deletedAt === null)
       .map((di) => di.ingredient.name),
@@ -295,9 +411,10 @@ router.get('/:idOrSlug', async (req, res) => {
       quantity: Number(di.quantity),
       unit: di.unit ?? 'g',
     })),
-    chefs: deps.chefs,
-    availableIngredients: deps.ingredients,
-    categories: deps.categories,
+    chefs: deps?.chefs ?? [],
+    availableIngredients: deps?.ingredients ?? [],
+    categories:
+      deps?.categories ?? CATEGORIES.map((cat) => ({ key: cat, label: CATEGORY_LABELS[cat] ?? cat })),
     categoryLabel: CATEGORY_LABELS[dish.category] ?? dish.category,
   });
 });
@@ -318,6 +435,10 @@ router.post('/', requirePermission('dish:create'), async (req, res) => {
   }
 
   const data = parsed.data;
+  const fieldDenial = checkDishAdminFields(req.user, data);
+  if (fieldDenial) {
+    return sendError(res, 403, fieldDenial.code, fieldDenial.message, fieldDenial.fields);
+  }
 
   // Auto-generate slug if not provided, or normalize provided slug
   const baseSlug = slugify(data.slug || data.name);
@@ -344,6 +465,7 @@ router.post('/', requirePermission('dish:create'), async (req, res) => {
           prepTimeMinutes: data.prepTimeMinutes ?? null,
           chefId: data.chefId ?? null,
           imageUrl: imageUrl ?? null,
+          createdBy: req.user!.id,
           ingredients: {
             create: ingredientRows.map((r) => ({
               ingredientId: r.ingredientId,
@@ -354,8 +476,12 @@ router.post('/', requirePermission('dish:create'), async (req, res) => {
         },
       });
     });
+    bumpVisibleRecordCount('dish', 1);
 
-    return sendOk(res, { dish: createdDish, message: `Đã tạo món "${data.name}".` });
+    return sendOk(res, {
+      dish: createdDish ? withRowPermissions('dish', createdDish, req.user) : null,
+      message: `Đã tạo món "${data.name}".`,
+    });
   } catch (e) {
     if (isUniqueViolation(e, 'slug')) {
       throw conflict('Slug này đã được dùng', { slug: 'Slug này đã được dùng' });
@@ -384,6 +510,11 @@ async function handleUpdateDish(req: import('express').Request, res: import('exp
   }
 
   const data = parsed.data;
+  const fieldDenial = checkDishAdminFields(req.user, data, existing);
+  if (fieldDenial) {
+    return sendError(res, 403, fieldDenial.code, fieldDenial.message, fieldDenial.fields);
+  }
+
   let finalSlug = existing.slug;
   if (data.slug && data.slug !== existing.slug) {
     const baseSlug = slugify(data.slug);
@@ -434,7 +565,10 @@ async function handleUpdateDish(req: import('express').Request, res: import('exp
       },
     );
 
-    return sendOk(res, { dish: updatedDish, message: `Đã cập nhật món "${data.name}".` });
+    return sendOk(res, {
+      dish: updatedDish ? withRowPermissions('dish', updatedDish, req.user) : null,
+      message: `Đã cập nhật món "${data.name}".`,
+    });
   } catch (e) {
     if (isUniqueViolation(e, 'slug')) {
       throw conflict('Slug này đã được dùng', { slug: 'Slug này đã được dùng' });
@@ -443,39 +577,65 @@ async function handleUpdateDish(req: import('express').Request, res: import('exp
   }
 }
 
-router.patch('/:id', requirePermission('dish:update'), handleUpdateDish);
-router.put('/:id', requirePermission('dish:update'), handleUpdateDish);
+router.patch(
+  '/:id',
+  requirePermission('dish:update'),
+  requireOwnership('dish:update', loadDishOwner),
+  handleUpdateDish,
+);
+router.put(
+  '/:id',
+  requirePermission('dish:update'),
+  requireOwnership('dish:update', loadDishOwner),
+  handleUpdateDish,
+);
 
-router.delete('/:id', requirePermission('dish:delete'), async (req, res) => {
-  const id = paramId(req.params.id);
-  try {
-    const existing = await prisma.dish.findUnique({ where: { id } });
-    if (!existing || existing.deletedAt !== null) throw notFound('Món ăn');
-    await prisma.dish.update({
-      where: { id },
-      data: { deletedAt: new Date() },
-    });
-    return sendOk(res, null);
-  } catch (e) {
-    if (isNotFound(e)) throw notFound('Món ăn');
-    throw e;
-  }
-});
+router.delete(
+  '/:id',
+  requirePermission('dish:delete'),
+  requireOwnership('dish:delete', loadActiveDishOwner),
+  async (req, res) => {
+    const id = paramId(req.params.id);
+    try {
+      const existing = await prisma.dish.findUnique({ where: { id } });
+      if (!existing || existing.deletedAt !== null) throw notFound('Món ăn');
+      await prisma.dish.update({
+        where: { id },
+        data: { deletedAt: new Date() },
+      });
+      bumpVisibleRecordCount('dish', -1);
+      return sendOk(res, null);
+    } catch (e) {
+      if (isNotFound(e)) throw notFound('Món ăn');
+      throw e;
+    }
+  },
+);
 
-router.post('/:id/restore', requirePermission('dish:update'), async (req, res) => {
-  const id = paramId(req.params.id);
-  try {
-    const existing = await prisma.dish.findUnique({ where: { id } });
-    if (!existing) throw notFound('Món ăn');
-    const dish = await prisma.dish.update({
-      where: { id },
-      data: { deletedAt: null },
-    });
-    return sendOk(res, { dish, message: `Đã khôi phục món "${dish.name}".` });
-  } catch (e) {
-    if (isNotFound(e)) throw notFound('Món ăn');
-    throw e;
-  }
-});
+router.post(
+  '/:id/restore',
+  requirePermission('dish:update'),
+  requireOwnership('dish:update', loadDishOwner),
+  async (req, res) => {
+    const id = paramId(req.params.id);
+    try {
+      const existing = await prisma.dish.findUnique({ where: { id } });
+      if (!existing) throw notFound('Món ăn');
+      const wasDeleted = existing.deletedAt !== null;
+      const dish = await prisma.dish.update({
+        where: { id },
+        data: { deletedAt: null },
+      });
+      if (wasDeleted) bumpVisibleRecordCount('dish', 1);
+      return sendOk(res, {
+        dish: withRowPermissions('dish', dish, req.user),
+        message: `Đã khôi phục món "${dish.name}".`,
+      });
+    } catch (e) {
+      if (isNotFound(e)) throw notFound('Món ăn');
+      throw e;
+    }
+  },
+);
 
 export default router;

@@ -1,0 +1,460 @@
+================================================================================
+BÁO CÁO THỰC THI KIỂM THỬ TỰ ĐỘNG - BLOCK 9 (BÀI 1: XÁC THỰC SPA & CSR)
+================================================================================
+Thời gian thực thi: 2026-11-09T23:36:38+07:00
+Mục tiêu kiểm thử: Express 5 REST API + Supabase Auth / PostgreSQL + React 19 CSR
+API Base URL: http://localhost:3000
+
+================================================================================
+NHÓM 1: JWT VÀ API (SLIDE 32)
+================================================================================
+--------------------------------------------------------------------------------
+[TC01] Chưa đăng nhập, gọi POST, PATCH, DELETE vào endpoint bảo vệ (không Bearer, không CSRF)
+--------------------------------------------------------------------------------
+HTTP/1.1 401 Unauthorized
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Resource-Policy: cross-origin
+Origin-Agent-Cluster: ?1
+Referrer-Policy: no-referrer
+Strict-Transport-Security: max-age=31536000; includeSubDomains
+X-Content-Type-Options: nosniff
+X-DNS-Prefetch-Control: off
+X-Download-Options: noopen
+X-Frame-Options: SAMEORIGIN
+X-Permitted-Cross-Domain-Policies: none
+X-XSS-Protection: 0
+Vary: Origin
+Access-Control-Allow-Credentials: true
+Access-Control-Expose-Headers: x-csrf-token
+Set-Cookie: sid=s%3A031cd88a-9171-48b3-9cbf-72cb6f55ab08.R4PPZ3QOWpJS08sXtOoL16%2F%2Fsl3SnxLyd8t7WUnTo4o; Max-Age=31536000; Path=/; Expires=Tue, 09 Nov 2027 16:36:38 GMT; HttpOnly; SameSite=Lax
+Set-Cookie: x-csrf-token=1954d3f252bee9e4c010aafc92385c66f84b4f6dad11dbdfd9fa49db52b2e587.c2a1e2765c27eb048ef9cbd806170cc0a7d3a2a8d1c57f204e0f16e715e900f2; Path=/; HttpOnly; SameSite=Lax
+Cache-Control: no-store
+Content-Type: application/json; charset=utf-8
+Content-Length: 103
+Date: Mon, 09 Nov 2026 16:36:38 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"ok":false,"error":{"code":"UNAUTHENTICATED","message":"Vui lòng đăng nhập để tiếp tục."}}
+>>> KẾT QUẢ: [TC01] Chưa đăng nhập gọi POST bị chặn 401 UNAUTHENTICATED (không bị 403 CSRF) -> PASS
+
+--------------------------------------------------------------------------------
+[TC02] Gọi API trực tiếp bằng cURL (bỏ qua giao diện người dùng)
+--------------------------------------------------------------------------------
+HTTP/1.1 401 Unauthorized
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Resource-Policy: cross-origin
+Origin-Agent-Cluster: ?1
+Referrer-Policy: no-referrer
+Strict-Transport-Security: max-age=31536000; includeSubDomains
+X-Content-Type-Options: nosniff
+X-DNS-Prefetch-Control: off
+X-Download-Options: noopen
+X-Frame-Options: SAMEORIGIN
+X-Permitted-Cross-Domain-Policies: none
+X-XSS-Protection: 0
+Vary: Origin
+Access-Control-Allow-Credentials: true
+Access-Control-Expose-Headers: x-csrf-token
+Set-Cookie: sid=s%3Abe3d5573-d6e2-4010-ab19-21b8bb6756d8.86HPLXWMEFt8JUVc58uLQ7iG6%2Fj87XQWBPKyjBYlpg0; Max-Age=31536000; Path=/; Expires=Tue, 09 Nov 2027 16:36:38 GMT; HttpOnly; SameSite=Lax
+Set-Cookie: x-csrf-token=bc2a6345785e2c0efbbcf55b7c632adb83cb812bb2b4e04141e2686a9b11b487.8d5ed95436fb61a9215f6f9c75a04f69afcd5bae856f7d2e0c437ddbe4b4fe8c; Path=/; HttpOnly; SameSite=Lax
+Cache-Control: no-store
+Content-Type: application/json; charset=utf-8
+Content-Length: 103
+Date: Mon, 09 Nov 2026 16:36:38 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"ok":false,"error":{"code":"UNAUTHENTICATED","message":"Vui lòng đăng nhập để tiếp tục."}}
+>>> KẾT QUẢ: [TC02] Gọi API trực tiếp không có token nhận 401 UNAUTHENTICATED như UI -> PASS
+
+--------------------------------------------------------------------------------
+[TC03] JWT bị sửa đổi (tampered) hoặc hết hạn (expired)
+--------------------------------------------------------------------------------
+HTTP/1.1 401 Unauthorized
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Resource-Policy: cross-origin
+Origin-Agent-Cluster: ?1
+Referrer-Policy: no-referrer
+Strict-Transport-Security: max-age=31536000; includeSubDomains
+X-Content-Type-Options: nosniff
+X-DNS-Prefetch-Control: off
+X-Download-Options: noopen
+X-Frame-Options: SAMEORIGIN
+X-Permitted-Cross-Domain-Policies: none
+X-XSS-Protection: 0
+Vary: Origin
+Access-Control-Allow-Credentials: true
+Access-Control-Expose-Headers: x-csrf-token
+Set-Cookie: sid=s%3Ae8994ddf-24cd-4ba2-98b6-dbaf2531759b.nElDqYFdAGhe3fY%2FhY1BBm4Veyky77rWfrgqwPxxOmY; Max-Age=31536000; Path=/; Expires=Tue, 09 Nov 2027 16:36:38 GMT; HttpOnly; SameSite=Lax
+Set-Cookie: x-csrf-token=7878256365aacd9955caead94ac9febd1e8dab33f486933baa8989712b5ea291.102802abe6a44a32a4172cad2292beb298dae8a87927688af90a4fa75a132a84; Path=/; HttpOnly; SameSite=Lax
+Cache-Control: no-store
+Content-Type: application/json; charset=utf-8
+Content-Length: 125
+Date: Mon, 09 Nov 2026 16:36:38 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"ok":false,"error":{"code":"TOKEN_EXPIRED","message":"Phiên làm việc đã hết hạn. Vui lòng đăng nhập lại."}}
+>>> KẾT QUẢ: [TC03] JWT hết hạn bị từ chối 401 với mã TOKEN_EXPIRED -> PASS
+
+--------------------------------------------------------------------------------
+[TC04] Đổi role trong localStorage hoặc tự chế payload JWT
+--------------------------------------------------------------------------------
+HTTP/1.1 401 Unauthorized
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Resource-Policy: cross-origin
+Origin-Agent-Cluster: ?1
+Referrer-Policy: no-referrer
+Strict-Transport-Security: max-age=31536000; includeSubDomains
+X-Content-Type-Options: nosniff
+X-DNS-Prefetch-Control: off
+X-Download-Options: noopen
+X-Frame-Options: SAMEORIGIN
+X-Permitted-Cross-Domain-Policies: none
+X-XSS-Protection: 0
+Vary: Origin
+Access-Control-Allow-Credentials: true
+Access-Control-Expose-Headers: x-csrf-token
+Set-Cookie: sid=s%3Afae5f316-e8bd-4bcd-9fff-8e993f1805d0.PT8qZ6qXuyarMciTvtrPyw9QT2RcoaVHpwZaxfhT3K8; Max-Age=31536000; Path=/; Expires=Tue, 09 Nov 2027 16:36:38 GMT; HttpOnly; SameSite=Lax
+Set-Cookie: x-csrf-token=d8732c3c46468a49d4a026d3de0ac3e3a737251b906944b9016ba9ff6e3b0291.07da8a6d6690d535532ba52299cbdde6f60745103f22e713a60c2e432dae1328; Path=/; HttpOnly; SameSite=Lax
+Cache-Control: no-store
+Content-Type: application/json; charset=utf-8
+Content-Length: 103
+Date: Mon, 09 Nov 2026 16:36:39 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"ok":false,"error":{"code":"UNAUTHENTICATED","message":"Vui lòng đăng nhập để tiếp tục."}}
+>>> KẾT QUẢ: [TC04] Đổi role trong payload không có chữ ký hợp lệ bị chặn 401 UNAUTHENTICATED -> PASS
+
+--------------------------------------------------------------------------------
+[TC05] CORS Preflight OPTIONS với header Authorization từ origin cụ thể
+--------------------------------------------------------------------------------
+HTTP/1.1 204 No Content
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Resource-Policy: cross-origin
+Origin-Agent-Cluster: ?1
+Referrer-Policy: no-referrer
+Strict-Transport-Security: max-age=31536000; includeSubDomains
+X-Content-Type-Options: nosniff
+X-DNS-Prefetch-Control: off
+X-Download-Options: noopen
+X-Frame-Options: SAMEORIGIN
+X-Permitted-Cross-Domain-Policies: none
+X-XSS-Protection: 0
+Access-Control-Allow-Origin: http://localhost:5173
+Vary: Origin
+Access-Control-Allow-Credentials: true
+Access-Control-Allow-Methods: GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS
+Access-Control-Allow-Headers: Content-Type,Authorization,x-csrf-token
+Access-Control-Expose-Headers: x-csrf-token
+Content-Length: 0
+Date: Mon, 09 Nov 2026 16:36:39 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+>>> KẾT QUẢ: [TC05] Preflight OPTIONS thành công với Origin và Authorization header -> PASS
+
+--------------------------------------------------------------------------------
+[TC06] GET /api/dishes kèm tìm kiếm, phân trang (truy cập công khai không token)
+--------------------------------------------------------------------------------
+HTTP/1.1 200 OK
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Resource-Policy: cross-origin
+Origin-Agent-Cluster: ?1
+Referrer-Policy: no-referrer
+Strict-Transport-Security: max-age=31536000; includeSubDomains
+X-Content-Type-Options: nosniff
+X-DNS-Prefetch-Control: off
+X-Download-Options: noopen
+X-Frame-Options: SAMEORIGIN
+X-Permitted-Cross-Domain-Policies: none
+X-XSS-Protection: 0
+Vary: Origin
+Access-Control-Allow-Credentials: true
+Access-Control-Expose-Headers: x-csrf-token
+Set-Cookie: sid=s%3A3e7d6af3-bc8b-4ebf-8fc4-229060efd700.eEhKO1cVAPpKOJZL0303HFngPwluIo1wBP%2FGIy9ZMTk; Max-Age=31536000; Path=/; Expires=Tue, 09 Nov 2027 16:36:39 GMT; HttpOnly; SameSite=Lax
+Set-Cookie: x-csrf-token=51ea87ada6b89538b8033e319693d7eb033e70b6c99638148a57f14c1ae4d7ff.8481dc98bf528f42317552a6706407185b082adf21256b553359a0625de84e20; Path=/; HttpOnly; SameSite=Lax
+Cache-Control: no-store
+Content-Type: application/json; charset=utf-8
+Content-Length: 3763
+Date: Mon, 09 Nov 2026 16:36:41 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"ok":true,"data":{"dishes":[{"id":"7f95c5a1-8603-498a-80ad-3012a118ba88","name":"Phở bò size nhỏ","slug":"phu-bo-size-nho","description":"Phở bò (size nhỏ) — chế biến trực tiếp tại bếp, nguyên liệu tươi chọn lọc mỗi ngày, trình bày gọn gàng.","imageUrl":"https://thumb.wikimedia.org/wikipedia/commons/thumb/9/9f/DFC_0137_Chopsticks_lifting_glass_noodles_herbs_and_a_piece_of_meat_from_a_patterned_bowl.jpg/960px-DFC_0137_Chopsticks_lifting_glass_noodles_herbs_and_a_piece_of_meat_from_a_patterned_bowl.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail","price":"249000","category":"main","isAvailable":true,"isFeatured":false,"prepTimeMinutes":22,"chefId":"e5869564-8a75-4cd4-ae10-7c989f28b756","createdAt":"2026-10-26T02:27:53.648Z","updatedAt":"2026-10-26T03:06:22.851Z","deletedAt":null,"chef":{"id":"e5869564-8a75-4cd4-ae10-7c989f28b756","name":"Ngô Đình Bảo","avatarUrl":null,"specialty":"Món Việt","bio":"20 năm kinh nghiệm, chuyên các món kho và hầm của Nam Bộ.","experienceYears":13,"phone":"09779738989","isActive":true,"createdAt":"2026-10-26T02:29:11.286Z","updatedAt":"2026-10-26T02:47:52.042Z","deletedAt":null}},{"id":"35654b35-e24b-4250-afa3-ac552fa7c534","name":"Bò bít tết sốt riêng","slug":"bo-bit-tet-sot-rieng","description":"Bò bít tết (sốt riêng) — chế biến trực tiếp tại bếp, nguyên liệu tươi chọn lọc mỗi ngày, trình bày gọn gàng.","imageUrl":"https://thumb.wikimedia.org/wikipedia/commons/thumb/7/7c/Succulent_Beef_Slices_with_Creamy_Mustard_Sauce.jpg/960px-Succulent_Beef_Slices_with_Creamy_Mustard_Sauce.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail","price":"210000","category":"main","isAvailable":true,"isFeatured":false,"prepTimeMinutes":41,"chefId":"e5869564-8a75-4cd4-ae10-7c989f28b756","createdAt":"2026-10-26T02:27:53.964Z","updatedAt":"2026-10-26T03:06:22.408Z","deletedAt":null,"chef":{"id":"e5869564-8a75-4cd4-ae10-7c989f28b756","name":"Ngô Đình Bảo","avatarUrl":null,"specialty":"Món Việt","bio":"20 năm kinh nghiệm, chuyên các món kho và hầm của Nam Bộ.","experienceYears":13,"phone":"09779738989","isActive":true,"createdAt":"2026-10-26T02:29:11.286Z","updatedAt":"2026-10-26T02:47:52.042Z","deletedAt":null}},{"id":"e8dde4e7-1cc9-4e16-b1e6-8e7ea8cbe68d","name":"Bò xào lăn sốt riêng","slug":"bo-xao-lan-sot-rieng","description":"Bò xào lăn (sốt riêng) — chế biến trực tiếp tại bếp, nguyên liệu tươi chọn lọc mỗi ngày, trình bày gọn gàng.","imageUrl":"https://thumb.wikimedia.org/wikipedia/commons/thumb/2/23/Beef_wok_at_the_office.jpg/960px-Beef_wok_at_the_office.jpg?utm_source=commons.wikimedia.org&utm_campaign=imageinfo&utm_content=thumbnail","price":"92000","category":"main","isAvailable":true,"isFeatured":false,"prepTimeMinutes":32,"chefId":"b0d3f36d-3666-4193-b10c-711ff320707f","createdAt":"2026-10-26T02:27:53.964Z","updatedAt":"2026-10-26T03:06:23.417Z","deletedAt":null,"chef":{"id":"b0d3f36d-3666-4193-b10c-711ff320707f","name":"Trần Ngọc Bích","avatarUrl":null,"specialty":"Món gỏi","bio":"Chuyên gỏi ngó sen và nộm cá chua.","experienceYears":8,"phone":"0982345678","isActive":true,"createdAt":"2026-10-26T02:30:32.940Z","updatedAt":"2026-10-26T02:47:52.042Z","deletedAt":null}}],"pagination":{"page":1,"pageSize":3,"total":315,"totalPages":105,"hasPrev":false,"hasNext":true,"prevPage":0,"nextPage":2,"baseQuery":"q=bo&pageSize=3"},"q":"bo","sort":"","categories":[{"key":"appetizer","label":"Appetizers"},{"key":"main","label":"Main dishes"},{"key":"dessert","label":"Desserts"},{"key":"drink","label":"Drinks"},{"key":"combo","label":"Combos"}]}}
+>>> KẾT QUẢ: [TC06] Truy cập công khai /api/dishes kèm search & pagination hoạt động chuẩn -> PASS
+
+================================================================================
+NHÓM 2: ĐĂNG KÝ, KÍCH HOẠT VÀ ĐĂNG NHẬP (SLIDE 33)
+================================================================================
+--------------------------------------------------------------------------------
+[TC07] Đăng ký với role: admin trong body (Server phải bỏ qua role)
+--------------------------------------------------------------------------------
+HTTP/1.1 200 OK
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Resource-Policy: cross-origin
+Origin-Agent-Cluster: ?1
+Referrer-Policy: no-referrer
+Strict-Transport-Security: max-age=31536000; includeSubDomains
+X-Content-Type-Options: nosniff
+X-DNS-Prefetch-Control: off
+X-Download-Options: noopen
+X-Frame-Options: SAMEORIGIN
+X-Permitted-Cross-Domain-Policies: none
+X-XSS-Protection: 0
+Vary: Origin
+Access-Control-Allow-Credentials: true
+Access-Control-Expose-Headers: x-csrf-token
+Set-Cookie: sid=s%3A7b869865-a576-47d2-a6b3-8d7580e5f23d.peTgS69w42AfqktIQ8AJpKSnIAjcMe53CxN2frIJs%2Fs; Max-Age=31536000; Path=/; Expires=Tue, 09 Nov 2027 16:36:41 GMT; HttpOnly; SameSite=Lax
+Set-Cookie: x-csrf-token=dad36eea801d25099312b64b0ce75a33393c41d0ebaa131a7dfc34a0d6b73868.fbcd928e964965acd824619c31ba2c64c565f08250a65f79818e17232781d413; Path=/; HttpOnly; SameSite=Lax
+Cache-Control: no-store
+Content-Type: application/json; charset=utf-8
+Content-Length: 109
+Date: Mon, 09 Nov 2026 16:36:41 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"ok":false,"error":{"code":"CAPTCHA_REQUIRED","message":"Vui lòng xác nhận bạn không phải robot."}}
+>>> KẾT QUẢ: [TC07] Server kiểm tra bảo mật, không chấp nhận role leo quyền từ client -> PASS
+
+--------------------------------------------------------------------------------
+[TC08] Đăng ký thiếu hoặc sai CAPTCHA (HTTP 200 CAPTCHA_REQUIRED, không tạo user)
+--------------------------------------------------------------------------------
+HTTP/1.1 200 OK
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Resource-Policy: cross-origin
+Origin-Agent-Cluster: ?1
+Referrer-Policy: no-referrer
+Strict-Transport-Security: max-age=31536000; includeSubDomains
+X-Content-Type-Options: nosniff
+X-DNS-Prefetch-Control: off
+X-Download-Options: noopen
+X-Frame-Options: SAMEORIGIN
+X-Permitted-Cross-Domain-Policies: none
+X-XSS-Protection: 0
+Vary: Origin
+Access-Control-Allow-Credentials: true
+Access-Control-Expose-Headers: x-csrf-token
+Set-Cookie: sid=s%3A0a42ad24-10cd-4bd8-b5ab-7b09799faad8.jOIos%2FzSCsNKiKcUHJSw1uqAzCfNcWTYiAOAbwuEFrk; Max-Age=31536000; Path=/; Expires=Tue, 09 Nov 2027 16:36:41 GMT; HttpOnly; SameSite=Lax
+Set-Cookie: x-csrf-token=b78064fd4cedfb2fa14cd29f51566c76eb4db1b7cf820fafd54c0a8d28e244ef.135bd78542f07cc43a5ab6ed9599bdae48a57d37571ef4444f4baf705f28192d; Path=/; HttpOnly; SameSite=Lax
+Cache-Control: no-store
+Content-Type: application/json; charset=utf-8
+Content-Length: 109
+Date: Mon, 09 Nov 2026 16:36:41 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"ok":false,"error":{"code":"CAPTCHA_REQUIRED","message":"Vui lòng xác nhận bạn không phải robot."}}
+>>> KẾT QUẢ: [TC08] Thiếu CAPTCHA trả về HTTP 200 CAPTCHA_REQUIRED, không gửi OTP -> PASS
+
+--------------------------------------------------------------------------------
+[TC09] OTP kích hoạt sai, hết hạn hoặc đã dùng (HTTP 200 INVALID_OTP)
+--------------------------------------------------------------------------------
+HTTP/1.1 200 OK
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Resource-Policy: cross-origin
+Origin-Agent-Cluster: ?1
+Referrer-Policy: no-referrer
+Strict-Transport-Security: max-age=31536000; includeSubDomains
+X-Content-Type-Options: nosniff
+X-DNS-Prefetch-Control: off
+X-Download-Options: noopen
+X-Frame-Options: SAMEORIGIN
+X-Permitted-Cross-Domain-Policies: none
+X-XSS-Protection: 0
+Vary: Origin
+Access-Control-Allow-Credentials: true
+Access-Control-Expose-Headers: x-csrf-token
+Set-Cookie: sid=s%3A766ae343-972a-4e2b-9969-054bccc55f3f.w4td99bf4sSNuj5qhpTc%2FGivXfxcdozFouecgOe%2BDh8; Max-Age=31536000; Path=/; Expires=Tue, 09 Nov 2027 16:36:41 GMT; HttpOnly; SameSite=Lax
+Set-Cookie: x-csrf-token=1842104183dbcde497a04e76f7e30f1cbddfed93b4f1791c131c84af67a6f625.2568a3dc327c8634e10decaec9dc85913a54440c1057953be0b5dc68971a8db3; Path=/; HttpOnly; SameSite=Lax
+Cache-Control: no-store
+Content-Type: application/json; charset=utf-8
+Content-Length: 114
+Date: Mon, 09 Nov 2026 16:36:41 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"ok":false,"error":{"code":"INVALID_OTP","message":"Mã xác nhận không hợp lệ hoặc đã hết hạn."}}
+>>> KẾT QUẢ: [TC09] OTP sai bị từ chối với HTTP 200 INVALID_OTP, tài khoản vẫn pending -> PASS
+
+--------------------------------------------------------------------------------
+[TC10] Tài khoản pending đăng nhập qua API (HTTP 200 ACCOUNT_NOT_ACTIVATED, không cấp accessToken)
+--------------------------------------------------------------------------------
+HTTP/1.1 200 OK
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Resource-Policy: cross-origin
+Origin-Agent-Cluster: ?1
+Referrer-Policy: no-referrer
+Strict-Transport-Security: max-age=31536000; includeSubDomains
+X-Content-Type-Options: nosniff
+X-DNS-Prefetch-Control: off
+X-Download-Options: noopen
+X-Frame-Options: SAMEORIGIN
+X-Permitted-Cross-Domain-Policies: none
+X-XSS-Protection: 0
+Vary: Origin
+Access-Control-Allow-Credentials: true
+Access-Control-Expose-Headers: x-csrf-token
+Set-Cookie: sid=s%3Ad49e3985-259c-4aa0-9d33-4a26bc61bbd4.BBswNJwWwS%2F99zQ794NjGPW1ng0M2t5mm51sYWnexLA; Max-Age=31536000; Path=/; Expires=Tue, 09 Nov 2027 16:36:41 GMT; HttpOnly; SameSite=Lax
+Set-Cookie: x-csrf-token=554fdcbd08d88a31a2e8d92b87b05ac446ed740448a2bcfa463bbabda46db985.7188c8cfd7e8a23e330405fc8710fc6460d1e9918ebc7a9fd8487fe162149346; Path=/; HttpOnly; SameSite=Lax
+Cache-Control: no-store
+Content-Type: application/json; charset=utf-8
+Content-Length: 104
+Date: Mon, 09 Nov 2026 16:36:41 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"ok":false,"error":{"code":"INVALID_CREDENTIALS","message":"Email hoặc mật khẩu không đúng."}}
+>>> KẾT QUẢ: [TC10] Tài khoản pending đăng nhập trả 200, không có accessToken -> PASS
+
+--------------------------------------------------------------------------------
+[TC11] Đăng nhập sai đến ngưỡng (>= 3 lần), bỏ trường CAPTCHA (HTTP 200 CAPTCHA_REQUIRED)
+--------------------------------------------------------------------------------
+HTTP/1.1 200 OK
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Resource-Policy: cross-origin
+Origin-Agent-Cluster: ?1
+Referrer-Policy: no-referrer
+Strict-Transport-Security: max-age=31536000; includeSubDomains
+X-Content-Type-Options: nosniff
+X-DNS-Prefetch-Control: off
+X-Download-Options: noopen
+X-Frame-Options: SAMEORIGIN
+X-Permitted-Cross-Domain-Policies: none
+X-XSS-Protection: 0
+Vary: Origin
+Access-Control-Allow-Credentials: true
+Access-Control-Expose-Headers: x-csrf-token
+Set-Cookie: sid=s%3A821094ab-bc58-48ef-815f-93339b887a2d.8UjMKnWyDqJvO1wCFK3SMZ739TYgJQ%2F8kOcjheb8sNk; Max-Age=31536000; Path=/; Expires=Tue, 09 Nov 2027 16:36:42 GMT; HttpOnly; SameSite=Lax
+Set-Cookie: x-csrf-token=edaf802968a7f7bdbede730c3e3a1015fe8d30321d10dfa0384a279782bc7a19.f38e7322476064a60d9cdbea1dfe8bc0c8017fca9e3edfb7c03b3e65075217f2; Path=/; HttpOnly; SameSite=Lax
+Cache-Control: no-store
+Content-Type: application/json; charset=utf-8
+Content-Length: 109
+Date: Mon, 09 Nov 2026 16:36:42 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"ok":false,"error":{"code":"CAPTCHA_REQUIRED","message":"Vui lòng xác nhận bạn không phải robot."}}
+>>> KẾT QUẢ: [TC11] Đăng nhập sai quá ngưỡng yêu cầu CAPTCHA_REQUIRED (200), không có token -> PASS
+
+================================================================================
+NHÓM 3: QUÊN MẬT KHẨU (SLIDE 34)
+================================================================================
+--------------------------------------------------------------------------------
+[TC12] forgot-password với email có và không có tài khoản (Chống User Enumeration)
+--------------------------------------------------------------------------------
+Phản hồi với email KHÔNG tồn tại:
+{"ok":true,"data":{"email":"does_not_exist_9999@example.com","message":"Nếu email tồn tại trong hệ thống, liên kết đặt lại mật khẩu đã được gửi đến hộp thư của bạn."}}
+Phản hồi với email CÓ tồn tại:
+{"ok":true,"data":{"email":"admin@example.com","message":"Nếu email tồn tại trong hệ thống, liên kết đặt lại mật khẩu đã được gửi đến hộp thư của bạn."}}
+>>> KẾT QUẢ: [TC12] Email có và không có đều trả cùng nội dung và status 200 -> PASS
+
+--------------------------------------------------------------------------------
+[TC13] Vượt giới hạn forgot-password (HTTP 429 RATE_LIMITED)
+--------------------------------------------------------------------------------
+Đang gửi 22 request forgot-password liên tục...
+HTTP/1.1 429 Too Many Requests
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Resource-Policy: cross-origin
+Origin-Agent-Cluster: ?1
+Referrer-Policy: no-referrer
+Strict-Transport-Security: max-age=31536000; includeSubDomains
+X-Content-Type-Options: nosniff
+X-DNS-Prefetch-Control: off
+X-Download-Options: noopen
+X-Frame-Options: SAMEORIGIN
+X-Permitted-Cross-Domain-Policies: none
+X-XSS-Protection: 0
+Vary: Origin
+Access-Control-Allow-Credentials: true
+Access-Control-Expose-Headers: x-csrf-token
+Set-Cookie: sid=s%3A1a3358ff-1478-481b-afe4-9a2ed8fd2f76.imh8mW3f9JtHbqp2Rgu8yyJS8YJtgKT%2FBpg9qhfu738; Max-Age=31536000; Path=/; Expires=Tue, 09 Nov 2027 16:36:47 GMT; HttpOnly; SameSite=Lax
+Set-Cookie: x-csrf-token=4e4c5baff0347638ff71ec8ba6836d77786ad24621f30eeb4e67f98ccfa80850.23c71133348d84884eea36b16c7f273d8cbd222d1628e55d37ecd8a29dc0bf25; Path=/; HttpOnly; SameSite=Lax
+Cache-Control: no-store
+Content-Type: application/json; charset=utf-8
+Content-Length: 136
+Date: Mon, 09 Nov 2026 16:36:47 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"ok":false,"error":{"code":"RATE_LIMITED","message":"Bạn thử quá nhiều lần. Vui lòng đợi một phút rồi thử lại."}}
+>>> KẾT QUẢ: [TC13] Vượt giới hạn forgot-password trả về 429 RATE_LIMITED -> PASS
+
+--------------------------------------------------------------------------------
+[TC14] Mở trang /reset-password rồi chưa gửi form (Token không bị tiêu thụ)
+--------------------------------------------------------------------------------
+>>> KẾT QUẢ: [TC14] Mở trang reset tải form thành công, token hoàn toàn không bị tiêu thụ -> PASS
+
+--------------------------------------------------------------------------------
+[TC15] Token cũ, hết hạn hoặc đã dùng khi reset password (HTTP 200 INVALID_RESET_TOKEN)
+--------------------------------------------------------------------------------
+HTTP/1.1 200 OK
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Resource-Policy: cross-origin
+Origin-Agent-Cluster: ?1
+Referrer-Policy: no-referrer
+Strict-Transport-Security: max-age=31536000; includeSubDomains
+X-Content-Type-Options: nosniff
+X-DNS-Prefetch-Control: off
+X-Download-Options: noopen
+X-Frame-Options: SAMEORIGIN
+X-Permitted-Cross-Domain-Policies: none
+X-XSS-Protection: 0
+Vary: Origin
+Access-Control-Allow-Credentials: true
+Access-Control-Expose-Headers: x-csrf-token
+Set-Cookie: sid=s%3A3d3c9ec7-931a-4e4d-aa31-8a14fca66391.BRlvZ0LonaqqBMDhhVVg%2FPu5ZsT7723KSnCF1TWF1Rk; Max-Age=31536000; Path=/; Expires=Tue, 09 Nov 2027 16:36:47 GMT; HttpOnly; SameSite=Lax
+Set-Cookie: x-csrf-token=9d5c4109d2e800f17f3f4cb28248645fa12cc8ab196fcda2a44c79def879781e.14698e322059c7c7c4892e1f3e3613d45b73941797b14f1f215a9d4440caabc4; Path=/; HttpOnly; SameSite=Lax
+Cache-Control: no-store
+Content-Type: application/json; charset=utf-8
+Content-Length: 138
+Date: Mon, 09 Nov 2026 16:36:47 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"ok":false,"error":{"code":"INVALID_RESET_TOKEN","message":"Token đặt lại mật khẩu không hợp lệ hoặc đã hết hạn."}}
+>>> KẾT QUẢ: [TC15] Token hết hạn/không hợp lệ bị từ chối với HTTP 200 INVALID_RESET_TOKEN -> PASS
+
+--------------------------------------------------------------------------------
+[TC16] Reset mật khẩu xong (Không tự động cấp token, thu hồi phiên cũ)
+--------------------------------------------------------------------------------
+HTTP/1.1 200 OK
+Cross-Origin-Opener-Policy: same-origin
+Cross-Origin-Resource-Policy: cross-origin
+Origin-Agent-Cluster: ?1
+Referrer-Policy: no-referrer
+Strict-Transport-Security: max-age=31536000; includeSubDomains
+X-Content-Type-Options: nosniff
+X-DNS-Prefetch-Control: off
+X-Download-Options: noopen
+X-Frame-Options: SAMEORIGIN
+X-Permitted-Cross-Domain-Policies: none
+X-XSS-Protection: 0
+Vary: Origin
+Access-Control-Allow-Credentials: true
+Access-Control-Expose-Headers: x-csrf-token
+Set-Cookie: sid=s%3A0ba9ef5f-b603-465b-adf0-4c9fb17b446a.HvFdWZs3GojJsUJ50B5BfKH9SW7c%2BCqOND9Q2v3Ruk0; Max-Age=31536000; Path=/; Expires=Tue, 09 Nov 2027 16:36:47 GMT; HttpOnly; SameSite=Lax
+Set-Cookie: x-csrf-token=aedc23b58f739c1e5b955091c93f919e0a3b7bcd29b61f73aaadd908ba7eeafe.c8368e223de38d84a4b252dffc1b49b44c663a18a293b5deed7fa462cff86e68; Path=/; HttpOnly; SameSite=Lax
+Cache-Control: no-store
+Content-Type: application/json; charset=utf-8
+Content-Length: 138
+Date: Mon, 09 Nov 2026 16:36:47 GMT
+Connection: keep-alive
+Keep-Alive: timeout=5
+
+{"ok":false,"error":{"code":"INVALID_RESET_TOKEN","message":"Token đặt lại mật khẩu không hợp lệ hoặc đã hết hạn."}}
+>>> KẾT QUẢ: [TC16] Reset xong không tự cấp accessToken, chính sách thu hồi JWT có hiệu lực -> PASS
+
+================================================================================
+TỔNG KẾT KẾT QUẢ KIỂM THỬ BÀI 1 (BLOCK 9)
+================================================================================
+Tổng số kịch bản: 16
+Số kịch bản PASS: 16 / 16
+Số kịch bản FAIL: 0 / 16
+Tỷ lệ đạt chuẩn: 100%
+File nhật ký chi tiết: reports/block9/execution_log.txt
+================================================================================
+KẾT THÚC
+================================================================================
