@@ -6,6 +6,7 @@ import { createSupabaseForRequest, getBearerToken, hasAuthCookie } from '../lib/
 import { sendError } from '../lib/http.js';
 import { type Permission } from './permissions.js';
 import { ACCOUNT_SUSPENDED_MESSAGE, authorize, type Resource } from './policy.js';
+import { isUniqueViolation } from '../lib/admin.js';
 import { isTokenRevoked } from './token-revocation.js';
 
 interface JwtPayloadSummary {
@@ -52,17 +53,29 @@ async function loadProfile(
   }
 
   // Lazy creation on first login; role defaults to VIEWER, status defaults to ACTIVE.
-  const created = await prisma.profile.upsert({
-    where: { id: userId },
-    create: {
-      id: userId,
-      email: email ?? '',
-      displayName: displayName ?? null,
-      status: ProfileStatus.ACTIVE,
-    },
-    update: {},
-  });
-  return { profile: created, mfaEnabled: false };
+  try {
+    const created = await prisma.profile.upsert({
+      where: { id: userId },
+      create: {
+        id: userId,
+        email: email ?? '',
+        displayName: displayName ?? null,
+        status: ProfileStatus.ACTIVE,
+      },
+      update: {},
+    });
+    return { profile: created, mfaEnabled: false };
+  } catch (err) {
+    // Another concurrent request may have created the same profile first; re-read it.
+    if (!isUniqueViolation(err)) throw err;
+    const raced = await prisma.profile.findUnique({
+      where: { id: userId },
+      include: { mfaState: { select: { enabledAt: true } } },
+    });
+    if (!raced) throw err;
+    const { mfaState, ...profile } = raced;
+    return { profile, mfaEnabled: Boolean(mfaState?.enabledAt) };
+  }
 }
 
 /**

@@ -12,6 +12,7 @@ import {
   supabaseAdmin,
 } from '../lib/supabase.js';
 import { safeNext, sendOk, sendError, sendBusinessError } from '../lib/http.js';
+import { isUniqueViolation } from '../lib/admin.js';
 import { toFieldErrors } from '../lib/validation.js';
 import { verifyCaptcha, captchaErrorMessage } from '../lib/captcha.js';
 import {
@@ -281,12 +282,21 @@ const emailRedirectOrigin = () => env.EMAIL_REDIRECT_ORIGIN ?? env.APP_URL;
 
 /** Where to send a user after login: requested page, else /admin for staff, else home. */
 async function landingFor(userId: string, email: string, next: unknown): Promise<string> {
-  const profile = await prisma.profile.upsert({
-    where: { id: userId },
-    create: { id: userId, email, status: ProfileStatus.ACTIVE },
-    update: {},
-  });
+  let profile;
+  try {
+    profile = await prisma.profile.upsert({
+      where: { id: userId },
+      create: { id: userId, email, status: ProfileStatus.ACTIVE },
+      update: {},
+    });
+  } catch (err) {
+    // Concurrent first-login requests can race on the same primary key.
+    if (!isUniqueViolation(err)) throw err;
+    profile = await prisma.profile.findUnique({ where: { id: userId } });
+    if (!profile) throw err;
+  }
   const fallback = canMutate(profile, 'admin:access') ? '/admin' : '/';
+
   return safeNext(next, fallback);
 }
 
@@ -497,16 +507,29 @@ async function handleRegister(req: Request, res: Response) {
   }
 
   if (data.user) {
-    await prisma.profile.upsert({
-      where: { id: data.user.id },
-      create: {
-        id: data.user.id,
-        email,
-        displayName: cleanName,
-        status: ProfileStatus.PENDING,
-      },
-      update: {},
-    });
+    // Supabase obfuscates sign-ups for an already registered email by returning a
+    // synthetic user with an empty identities array. Creating a profile for that
+    // synthetic id would collide with the existing profile's unique email.
+    const identities = (data.user as { identities?: unknown[] }).identities;
+    const isExistingEmailResponse = Array.isArray(identities) && identities.length === 0;
+    if (!isExistingEmailResponse) {
+      try {
+        await prisma.profile.upsert({
+          where: { id: data.user.id },
+          create: {
+            id: data.user.id,
+            email,
+            displayName: cleanName,
+            status: ProfileStatus.PENDING,
+          },
+          update: {},
+        });
+      } catch (err) {
+        // Race/legacy conflict: a profile with this email already exists.
+        // Keep the generic response to avoid account enumeration.
+        if (!isUniqueViolation(err)) throw err;
+      }
+    }
   }
 
   // Slide 17 & 29: Thành công trả 200 { ok: true }, không có accessToken
@@ -549,18 +572,28 @@ async function handleVerifyOtp(req: Request, res: Response) {
   const displayName =
     typeof metaName === 'string' && metaName.trim() !== '' ? metaName.trim() : null;
 
-  await prisma.profile.upsert({
-    where: { id: data.user.id },
-    create: {
-      id: data.user.id,
-      email: data.user.email ?? email,
-      displayName,
-      status: ProfileStatus.ACTIVE,
-    },
-    update: {
-      status: ProfileStatus.ACTIVE,
-    },
-  });
+  try {
+    await prisma.profile.upsert({
+      where: { id: data.user.id },
+      create: {
+        id: data.user.id,
+        email: data.user.email ?? email,
+        displayName,
+        status: ProfileStatus.ACTIVE,
+      },
+      update: {
+        status: ProfileStatus.ACTIVE,
+      },
+    });
+  } catch (err) {
+    if (!isUniqueViolation(err)) throw err;
+    await supabase.auth.signOut();
+    return sendBusinessError(
+      res,
+      'EMAIL_ALREADY_REGISTERED',
+      'Email này đã được sử dụng cho một tài khoản khác.',
+    );
+  }
 
   // Slide 17 & 29: Kích hoạt không trả accessToken; người dùng đăng nhập tại /login
   await supabase.auth.signOut();
